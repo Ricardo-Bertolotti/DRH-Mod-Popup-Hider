@@ -1,10 +1,11 @@
 {
   "id": "popup_hider",
   "name": "Popup Hider",
-  "description": "What the mod does, in one line.",
-  "version": "0.1.0",
+  "description": "Hides dungeon pop-ups: floor start (and UR logo), Victory, Kill Switch, UR floor bonus.",
+  "version": "1.0.0",
   "author": "RB7",
-  "api": "1.0",
+  "api": "1.6",
   "entry": "Main",
-  "uses": []
+  "uses": ["extends"],
+  "drh": "19"
 }
