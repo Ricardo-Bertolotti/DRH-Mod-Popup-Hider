@@ -10,8 +10,9 @@ import openfl.events.Event;
 
 /**
  * Hides the game's dungeon pop-ups: the floor start banner (START!, or the ULTIMATE RAMPAGE logo in
- * Ultimate Rampage), Victory, Kill Switch and the Ultimate Rampage floor bonus. Display only: each is made transparent and click-through while the game plays it
- * as usual, so no timing, reward or server exchange changes.
+ * Ultimate Rampage), Victory, Kill Switch and the Ultimate Rampage floor bonus (with the dark curtain
+ * behind it). Display only: each is made transparent and click-through while the game plays it as
+ * usual, so no timing, reward or server exchange changes.
  *
  * They are found as the game adds them to its scene layers (public `sceneGraphManager.getLayer`), by
  * their instance names. Only what is added to a layer or to its holder is looked at: the clips' own
@@ -23,6 +24,9 @@ class Main extends Mod {
 	static inline var SCREENS_LAYER = 50;
 
 	static inline var POPUP_LAYER = 105;
+
+	/** The game's pop-up curtain (a black sheet at half alpha) has this layer to itself. */
+	static inline var CURTAIN_LAYER = 104;
 
 	/** Banner clips of the game's dungeon screens, by instance name, and the option hiding each. */
 	static final BANNERS:Map<String, String> = [
@@ -48,6 +52,11 @@ class Main extends Mod {
 
 	/** The game said an Ultimate Rampage floor is complete: its bonus pop-up is the next one added. */
 	var bonusNext:Bool = false;
+
+	/** The curtain's layer, hidden while a hidden bonus pop-up is on screen and no other pop-up is. */
+	var curtain:Null<DisplayObject>;
+
+	var curtainHidden:Bool = false;
 
 	override public function init(ctx:Context):Void {
 		this.ctx = ctx;
@@ -106,7 +115,13 @@ class Main extends Mod {
 				screens = layer;
 			layer.addEventListener(Event.ADDED, onAdded);
 		}
+		curtain = game.sceneGraphManager.getLayer(CURTAIN_LAYER);
 		game.eventManager.addEventListener("II_FLOOR_COMPLETE", function(_) bonusNext = true);
+	}
+
+	override public function dispose():Void {
+		dim(false);
+		found = [];
 	}
 
 	function onAdded(event:Event):Void {
@@ -118,10 +133,30 @@ class Main extends Mod {
 			return;
 		if (layer == screens) {
 			findBanners(added, 2);
-		} else if (bonusNext && parent == layer) {
-			bonusNext = false;
-			keep(added, "bonus");
+		} else if (parent == layer) {
+			if (bonusNext) {
+				bonusNext = false;
+				keep(added, "bonus");
+				added.addEventListener(Event.REMOVED_FROM_STAGE, bonusGone);
+			} else {
+				// Another pop-up needs the curtain.
+				dim(false);
+			}
 		}
+	}
+
+	function bonusGone(event:Event):Void {
+		(cast event.currentTarget : DisplayObject).removeEventListener(Event.REMOVED_FROM_STAGE, bonusGone);
+		dim(false);
+	}
+
+	/** Hides the curtain's layer, or gives it back. Hidden, it neither darkens nor takes clicks. */
+	function dim(hide:Bool):Void {
+		if (curtain == null || hide == curtainHidden)
+			return;
+		curtainHidden = hide;
+		curtain.visible = !hide;
+		ctx.log(hide ? "hid the pop-up curtain" : "gave the pop-up curtain back");
 	}
 
 	/** The banners are children of the screens' root, itself inside a holder: at most two levels down. */
@@ -137,10 +172,9 @@ class Main extends Mod {
 			findBanners(container.getChildAt(i), depth - 1);
 	}
 
+	/** Hides or shows `clip`, kept while on screen only: what the game took away is let go here too. */
 	function keep(clip:DisplayObject, option:String):Void {
-		for (entry in found)
-			if (entry.clip == clip)
-				return;
+		found = [for (entry in found) if (entry.clip.stage != null && entry.clip != clip) entry];
 		found.push({clip: clip, option: option});
 		show(clip, option);
 	}
@@ -154,6 +188,8 @@ class Main extends Mod {
 
 	function show(clip:DisplayObject, option:String):Void {
 		var hide = options.get(option).value;
+		if (option == "bonus")
+			dim(hide && clip.stage != null);
 		var alpha = hide ? 0.0 : 1.0;
 		if (clip.alpha == alpha)
 			return;
