@@ -1,5 +1,6 @@
 package mods.popup_hider;
 
+import events.ChatLogEvent;
 import mods.api.Context;
 import mods.api.Mod;
 import mods.api.settings.Flag;
@@ -9,15 +10,17 @@ import openfl.display.InteractiveObject;
 import openfl.events.Event;
 
 /**
- * Hides the game's dungeon pop-ups: the floor start banner (START!, or the ULTIMATE RAMPAGE logo in
- * Ultimate Rampage), Victory, Kill Switch and the Ultimate Rampage floor bonus (with the dark curtain
- * behind it). Display only: each is made transparent and click-through while the game plays it as
- * usual, so no timing, reward or server exchange changes.
+ * Hides the game's pop-ups: the floor start banner (START!, or the ULTIMATE RAMPAGE logo in Ultimate
+ * Rampage), Victory, the Ultimate Rampage floor bonus (with the dark curtain behind it), Kill Switch,
+ * the king on the revive panel, and the friend online/offline and joined/left notices. Display only:
+ * each is made transparent and click-through while the game plays it as usual, so no timing, reward
+ * or server exchange changes.
  *
  * They are found as the game adds them to its scene layers (public `sceneGraphManager.getLayer`), by
  * their instance names. Only what is added to a layer or to its holder is looked at: the clips' own
- * animations, which add children all the time deeper down, are skipped at once. Reading the game's
- * scene is why the mod is `extends`.
+ * animations, which add children all the time deeper down, are skipped at once. A notice is told apart
+ * by the chat log line the game writes for it right after adding it. Reading the game's scene is why
+ * the mod is `extends`.
  */
 class Main extends Mod {
 	/** Scene layers: dungeon screens (banners) and pop-ups. */
@@ -34,6 +37,17 @@ class Main extends Mod {
 		"scrn_floor" => "start",
 		"scrn_victory_instance" => "victory",
 		"scrn_killSwitchEngage" => "kill"
+	];
+
+	/** The option ids, in the order of the MODS page. */
+	static final IDS = ["start", "victory", "bonus", "kill", "king", "friends", "joins"];
+
+	/** The chat log types the game writes for its notices, and the option hiding each. */
+	static final NOTICES:Map<String, String> = [
+		"FRIEND_STATUS_ONLINE" => "friends",
+		"FRIEND_STATUS_OFFLINE" => "friends",
+		"JOINED_DUNGEON" => "joins",
+		"LEFT_DUNGEON" => "joins"
 	];
 
 	var ctx:Context;
@@ -58,13 +72,21 @@ class Main extends Mod {
 
 	var curtainHidden:Bool = false;
 
+	/** A notice just added to the screens' layer: its chat log line, written next, says which it is. */
+	var notice:Null<DisplayObject>;
+
+	var onChatLogListener:Event->Void;
+
 	override public function init(ctx:Context):Void {
 		this.ctx = ctx;
 		all = ctx.settings.flag("all", "Hide all pop-ups", "Ticks or unticks every pop-up below.", false);
 		add("start", "Floor start", "START! (UR logo in UR) and FLOOR 1 OF 2.");
 		add("victory", "Victory", "The VICTORY! banner.");
-		add("kill", "Kill switch", "KILL SWITCH ENGAGED.");
 		add("bonus", "UR floor bonus", "Rewards after each UR floor.");
+		add("kill", "Kill switch", "KILL SWITCH ENGAGED.");
+		add("king", "King on death", "The king's taunt on the revive panel.");
+		add("friends", "Friend online/offline", "Friend is now online/offline (still in chat).");
+		add("joins", "Player joined/left game", "Friend joined/left your dungeon (still in chat).");
 		if (all.value)
 			setEach(true);
 		all.onChange(function(on) {
@@ -93,7 +115,7 @@ class Main extends Mod {
 
 	/** One line per change of the options, as the player set them. */
 	function logOptions():Void {
-		ctx.log("options: all " + all.value + ", " + [for (id in ["start", "victory", "kill", "bonus"]) id + " " + options.get(id).value].join(", "));
+		ctx.log("options: all " + all.value + ", " + [for (id in IDS) id + " " + options.get(id).value].join(", "));
 	}
 
 	function setEach(on:Bool):Void {
@@ -117,11 +139,33 @@ class Main extends Mod {
 		}
 		curtain = game.sceneGraphManager.getLayer(CURTAIN_LAYER);
 		game.eventManager.addEventListener("II_FLOOR_COMPLETE", function(_) bonusNext = true);
+		onChatLogListener = onChatLog;
+		game.eventManager.addEventListener("CHAT_LOG_EVENT", onChatLogListener);
 	}
 
 	override public function dispose():Void {
+		var game = ctx.core.facade;
+		if (game != null && onChatLogListener != null)
+			game.eventManager.removeEventListener("CHAT_LOG_EVENT", onChatLogListener);
 		dim(false);
 		found = [];
+		notice = null;
+	}
+
+	/** The game logs each notice in the chat right after adding it: that line tells which one it is. */
+	function onChatLog(event:Event):Void {
+		var log = Std.downcast(event, ChatLogEvent);
+		var added = notice;
+		notice = null;
+		if (log == null || added == null || added.stage == null || !NOTICES.exists(log.chatLogType))
+			return;
+		keep(added, NOTICES.get(log.chatLogType));
+	}
+
+	/** The game's notice box (friend status, joins, bonuses): a label and an icon. */
+	static function isNotice(node:DisplayObject):Bool {
+		var box = Std.downcast(node, DisplayObjectContainer);
+		return box != null && box.getChildByName("label") != null && box.getChildByName("icon") != null;
 	}
 
 	function onAdded(event:Event):Void {
@@ -132,9 +176,18 @@ class Main extends Mod {
 		if (parent != layer && (parent == null || parent.parent != layer))
 			return;
 		if (layer == screens) {
-			findBanners(added, 2);
+			if (parent == layer && isNotice(added))
+				notice = added;
+			else
+				findBanners(added, 2);
 		} else if (parent == layer) {
-			if (bonusNext) {
+			// The revive panel: its king (with his speech balloon) is a child of its own.
+			var panel = Std.downcast(added, DisplayObjectContainer);
+			var king = panel == null ? null : panel.getChildByName("revive_king");
+			if (king != null) {
+				keep(king, "king");
+				dim(false);
+			} else if (bonusNext) {
 				bonusNext = false;
 				keep(added, "bonus");
 				added.addEventListener(Event.REMOVED_FROM_STAGE, bonusGone);

@@ -1,8 +1,8 @@
 {
   "id": "popup_hider",
   "name": "Popup Hider",
-  "description": "Hides dungeon pop-ups: floor start (and UR logo), Victory, Kill Switch, UR floor bonus.",
-  "version": "1.0.1",
+  "description": "Hides pop-ups: floor start (and UR logo), Victory, UR floor bonus, Kill Switch, the revive king and friend notices.",
+  "version": "1.1.0",
   "author": "RB7",
   "api": "1.6",
   "entry": "Main",
