@@ -1,11 +1,11 @@
 {
   "id": "popup_hider",
   "name": "Popup Hider",
-  "description": "Hides pop-ups: floor start (and UR logo), Victory, UR floor bonus, Kill Switch, the revive king and friend notices.",
-  "version": "1.1.0",
+  "description": "Hides pop-ups: floor start, Victory/Defeat, next floor, UR bonus, Kill Switch, the revive king and player toasts.",
+  "version": "1.2.0",
   "author": "RB7",
-  "api": "1.6",
+  "api": "1.7",
   "entry": "Main",
   "uses": ["extends"],
-  "drh": "19"
+  "drh": "20"
 }

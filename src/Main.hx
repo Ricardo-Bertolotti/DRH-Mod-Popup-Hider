@@ -8,13 +8,14 @@ import openfl.display.DisplayObject;
 import openfl.display.DisplayObjectContainer;
 import openfl.display.InteractiveObject;
 import openfl.events.Event;
+import openfl.text.TextField;
 
 /**
  * Hides the game's pop-ups: the floor start banner (START!, or the ULTIMATE RAMPAGE logo in Ultimate
- * Rampage), Victory, the Ultimate Rampage floor bonus (with the dark curtain behind it), Kill Switch,
- * the king on the revive panel, and the friend online/offline and joined/left notices. Display only:
- * each is made transparent and click-through while the game plays it as usual, so no timing, reward
- * or server exchange changes.
+ * Rampage), Victory and Defeat, the next floor countdown, the Ultimate Rampage floor bonus (with the
+ * dark curtain behind it), Kill Switch, the king on the revive panel, and the friend online/offline and
+ * joined/left notices, the game's and Social Toast Management's. Display only: each is made transparent
+ * and click-through while the game plays it as usual, so no timing, reward or server exchange changes.
  *
  * They are found as the game adds them to its scene layers (public `sceneGraphManager.getLayer`), by
  * their instance names. Only what is added to a layer or to its holder is looked at: the clips' own
@@ -36,11 +37,17 @@ class Main extends Mod {
 		"scrn_start_instance" => "start",
 		"scrn_floor" => "start",
 		"scrn_victory_instance" => "victory",
+		"scrn_defeat" => "victory",
+		// The next floor countdown, started when a player goes through the exit of a regular floor.
+		"scrn_countdown_instance" => "next",
 		"scrn_killSwitchEngage" => "kill"
 	];
 
 	/** The option ids, in the order of the MODS page. */
-	static final IDS = ["start", "victory", "bonus", "kill", "king", "friends", "joins"];
+	static final IDS = ["start", "victory", "next", "bonus", "kill", "king", "friends", "joins"];
+
+	/** Social Toast Management's overlay layer, if that mod is installed: its toasts are hidden too. */
+	static inline var TOASTS_LAYER = "mod:social_toast_management";
 
 	/** The chat log types the game writes for its notices, and the option hiding each. */
 	static final NOTICES:Map<String, String> = [
@@ -77,16 +84,19 @@ class Main extends Mod {
 
 	var onChatLogListener:Event->Void;
 
+	var toasts:Null<DisplayObject>;
+
 	override public function init(ctx:Context):Void {
 		this.ctx = ctx;
 		all = ctx.settings.flag("all", "Hide all pop-ups", "Ticks or unticks every pop-up below.", false);
 		add("start", "Floor start", "START! (UR logo in UR) and FLOOR 1 OF 2.");
-		add("victory", "Victory", "The VICTORY! banner.");
+		add("victory", "Victory/Defeat", "The VICTORY! and DEFEAT banners.");
+		add("next", "Next floor", "Next floor countdown when a player exits.");
 		add("bonus", "UR floor bonus", "Rewards after each UR floor.");
 		add("kill", "Kill switch", "KILL SWITCH ENGAGED.");
 		add("king", "King on death", "The king's taunt on the revive panel.");
-		add("friends", "Friend online/offline", "Friend is now online/offline (still in chat).");
-		add("joins", "Player joined/left game", "Friend joined/left your dungeon (still in chat).");
+		add("friends", "Friends on/off", "Online/offline toasts (still in chat).");
+		add("joins", "Players join/left", "Joined/left dungeon toasts (still in chat).");
 		if (all.value)
 			setEach(true);
 		all.onChange(function(on) {
@@ -141,12 +151,21 @@ class Main extends Mod {
 		game.eventManager.addEventListener("II_FLOOR_COMPLETE", function(_) bonusNext = true);
 		onChatLogListener = onChatLog;
 		game.eventManager.addEventListener("CHAT_LOG_EVENT", onChatLogListener);
+		// Every mod's layer sits in one shared overlay, named "mod:" + its id.
+		toasts = ctx.overlay.parent == null ? null : ctx.overlay.parent.getChildByName(TOASTS_LAYER);
+		if (toasts != null) {
+			toasts.addEventListener(Event.ADDED, onToastAdded);
+			ctx.log("Social Toast Management found: its toasts follow the options too");
+		}
 	}
 
 	override public function dispose():Void {
 		var game = ctx.core.facade;
 		if (game != null && onChatLogListener != null)
 			game.eventManager.removeEventListener("CHAT_LOG_EVENT", onChatLogListener);
+		if (toasts != null)
+			toasts.removeEventListener(Event.ADDED, onToastAdded);
+		toasts = null;
 		dim(false);
 		found = [];
 		notice = null;
@@ -160,6 +179,25 @@ class Main extends Mod {
 		if (log == null || added == null || added.stage == null || !NOTICES.exists(log.chatLogType))
 			return;
 		keep(added, NOTICES.get(log.chatLogType));
+	}
+
+	/**
+	 * A Social Toast Management toast, added to its stack (a child of its layer). Joined/left toasts carry
+	 * a FRIEND or RANDOM tag; online/offline ones have none. Left alone while its toasts are being moved,
+	 * so its sample stays in sight.
+	 */
+	function onToastAdded(event:Event):Void {
+		var toast = Std.downcast(event.target, DisplayObjectContainer);
+		var stack = toast == null ? null : Std.downcast(toast.parent, InteractiveObject);
+		if (stack == null || stack.parent != toasts || stack.mouseEnabled)
+			return;
+		var option = "friends";
+		for (i in 0...toast.numChildren) {
+			var field = Std.downcast(toast.getChildAt(i), TextField);
+			if (field != null && (field.text == "FRIEND" || field.text == "RANDOM"))
+				option = "joins";
+		}
+		keep(toast, option);
 	}
 
 	/** The game's notice box (friend status, joins, bonuses): a label and an icon. */
