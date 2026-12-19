@@ -7,15 +7,21 @@ import mods.api.settings.Flag;
 import openfl.display.DisplayObject;
 import openfl.display.DisplayObjectContainer;
 import openfl.display.InteractiveObject;
+import openfl.events.DataEvent;
 import openfl.events.Event;
-import openfl.text.TextField;
 
 /**
  * Hides the game's pop-ups: the floor start banner (START!, or the ULTIMATE RAMPAGE logo in Ultimate
  * Rampage), Victory and Defeat, the next floor countdown, the Ultimate Rampage floor bonus (with the
- * dark curtain behind it), Kill Switch, the king on the revive panel, and the friend online/offline and
- * joined/left notices, the game's and Social Toast Management's. Display only: each is made transparent
- * and click-through while the game plays it as usual, so no timing, reward or server exchange changes.
+ * dark curtain behind it), Kill Switch, the king on the revive panel, the friend online/offline and
+ * joined/left notices, and the LEVEL UP! pop-up of the results screen. Display only: each is made
+ * transparent and click-through while the game plays it as usual, so no timing, reward or server exchange
+ * changes. The level-up pop-up is never opened instead: its only cause, the results screen's "time to
+ * share" event, is kept from the game's level-up controller, its only listener.
+ *
+ * Social Toast Management's toasts follow the two notice options through that mod's own contract: its
+ * "hide" event on the game's event manager, sent again when it says it is ready. (Setting a public static
+ * of another mod with Type.resolveClass + Reflect.setField does not reach it on DRH 21.)
  *
  * They are found as the game adds them to its scene layers (public `sceneGraphManager.getLayer`), by
  * their instance names. Only what is added to a layer or to its holder is looked at: the clips' own
@@ -44,10 +50,15 @@ class Main extends Mod {
 	];
 
 	/** The option ids, in the order of the MODS page. */
-	static final IDS = ["start", "victory", "next", "bonus", "kill", "king", "friends", "joins"];
+	static final IDS = ["start", "victory", "next", "levelup", "bonus", "kill", "king", "friends", "joins"];
 
-	/** Social Toast Management's overlay layer, if that mod is installed: its toasts are hidden too. */
-	static inline var TOASTS_LAYER = "mod:social_toast_management";
+	/** The results screen sends it; the game's level-up controller then opens its pop-up, if any. */
+	static inline var SHARE_LEVEL_UP = "TIME_TO_SHARE_LEVEL_UP_EVENT";
+
+	/** Social Toast Management's contract: the toasts not to show, and its word that it started. */
+	static inline var TOASTS_HIDE = "social_toast_management:hide";
+
+	static inline var TOASTS_READY = "social_toast_management:ready";
 
 	/** The chat log types the game writes for its notices, and the option hiding each. */
 	static final NOTICES:Map<String, String> = [
@@ -84,7 +95,12 @@ class Main extends Mod {
 
 	var onChatLogListener:Event->Void;
 
-	var toasts:Null<DisplayObject>;
+	var onShareListener:Event->Void;
+
+	var onToastsReadyListener:Event->Void;
+
+	/** What Social Toast Management was last told, so it is told only of a change. */
+	var toldToasts:Null<String>;
 
 	override public function init(ctx:Context):Void {
 		this.ctx = ctx;
@@ -92,6 +108,7 @@ class Main extends Mod {
 		add("start", "Floor start", "START! (UR logo in UR) and FLOOR 1 OF 2.");
 		add("victory", "Victory/Defeat", "The VICTORY! and DEFEAT banners.");
 		add("next", "Next floor", "Next floor countdown when a player exits.");
+		add("levelup", "Level up", "The LEVEL UP! pop-up on the results screen.");
 		add("bonus", "UR floor bonus", "Rewards after each UR floor.");
 		add("kill", "Kill switch", "KILL SWITCH ENGAGED.");
 		add("king", "King on death", "The king's taunt on the revive panel.");
@@ -151,21 +168,46 @@ class Main extends Mod {
 		game.eventManager.addEventListener("II_FLOOR_COMPLETE", function(_) bonusNext = true);
 		onChatLogListener = onChatLog;
 		game.eventManager.addEventListener("CHAT_LOG_EVENT", onChatLogListener);
-		// Every mod's layer sits in one shared overlay, named "mod:" + its id.
-		toasts = ctx.overlay.parent == null ? null : ctx.overlay.parent.getChildByName(TOASTS_LAYER);
-		if (toasts != null) {
-			toasts.addEventListener(Event.ADDED, onToastAdded);
-			ctx.log("Social Toast Management found: its toasts follow the options too");
-		}
+		// Before the game's own listener, which opens the pop-up.
+		onShareListener = function(event:Event) {
+			if (!options.get("levelup").value)
+				return;
+			event.stopImmediatePropagation();
+			ctx.log("kept the level up pop-up closed");
+		};
+		game.eventManager.addEventListener(SHARE_LEVEL_UP, onShareListener, false, 1000);
+		// Told again when it starts after this mod; nobody listens when it is not installed.
+		onToastsReadyListener = function(_) {
+			toldToasts = null;
+			tellToasts();
+		};
+		game.eventManager.addEventListener(TOASTS_READY, onToastsReadyListener);
+		tellToasts();
+	}
+
+	/** Social Toast Management's toasts follow the two notice options. */
+	function tellToasts():Void {
+		var kinds = [for (id in ["friends", "joins"]) if (options.get(id).value) id].join(",");
+		if (kinds == toldToasts)
+			return;
+		toldToasts = kinds;
+		var game = ctx.core.facade;
+		if (game != null)
+			game.eventManager.dispatchEvent(new DataEvent(TOASTS_HIDE, false, false, kinds));
 	}
 
 	override public function dispose():Void {
 		var game = ctx.core.facade;
 		if (game != null && onChatLogListener != null)
 			game.eventManager.removeEventListener("CHAT_LOG_EVENT", onChatLogListener);
-		if (toasts != null)
-			toasts.removeEventListener(Event.ADDED, onToastAdded);
-		toasts = null;
+		if (game != null && onShareListener != null)
+			game.eventManager.removeEventListener(SHARE_LEVEL_UP, onShareListener);
+		if (game != null && onToastsReadyListener != null)
+			game.eventManager.removeEventListener(TOASTS_READY, onToastsReadyListener);
+		// Its toasts are back to its own options.
+		if (game != null && toldToasts != null && toldToasts != "")
+			game.eventManager.dispatchEvent(new DataEvent(TOASTS_HIDE, false, false, ""));
+		toldToasts = null;
 		dim(false);
 		found = [];
 		notice = null;
@@ -179,25 +221,6 @@ class Main extends Mod {
 		if (log == null || added == null || added.stage == null || !NOTICES.exists(log.chatLogType))
 			return;
 		keep(added, NOTICES.get(log.chatLogType));
-	}
-
-	/**
-	 * A Social Toast Management toast, added to its stack (a child of its layer). Joined/left toasts carry
-	 * a FRIEND or RANDOM tag; online/offline ones have none. Left alone while its toasts are being moved,
-	 * so its sample stays in sight.
-	 */
-	function onToastAdded(event:Event):Void {
-		var toast = Std.downcast(event.target, DisplayObjectContainer);
-		var stack = toast == null ? null : Std.downcast(toast.parent, InteractiveObject);
-		if (stack == null || stack.parent != toasts || stack.mouseEnabled)
-			return;
-		var option = "friends";
-		for (i in 0...toast.numChildren) {
-			var field = Std.downcast(toast.getChildAt(i), TextField);
-			if (field != null && (field.text == "FRIEND" || field.text == "RANDOM"))
-				option = "joins";
-		}
-		keep(toast, option);
 	}
 
 	/** The game's notice box (friend status, joins, bonuses): a label and an icon. */
@@ -272,6 +295,7 @@ class Main extends Mod {
 
 	/** Applies the options to what is on screen, and forgets what the game took away. */
 	function apply():Void {
+		tellToasts();
 		found = [for (entry in found) if (entry.clip.stage != null) entry];
 		for (entry in found)
 			show(entry.clip, entry.option);
